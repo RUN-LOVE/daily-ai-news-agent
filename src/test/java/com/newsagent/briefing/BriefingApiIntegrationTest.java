@@ -9,6 +9,7 @@ import com.newsagent.news.NewsFetcher;
 import com.newsagent.news.NewsItem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -98,7 +100,7 @@ class BriefingApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.date").value(DATE))
                 .andExpect(jsonPath("$.content", containsString("测试新闻")))
-                .andExpect(jsonPath("$.filePath").value("reports/" + DATE + ".md"))
+                .andExpect(jsonPath("$.filePath").value("reports/" + DATE + "-zh.md"))
                 .andExpect(jsonPath("$.stopReason").value("COMPLETED"))
                 .andExpect(jsonPath("$.llmCalls").value(3))
                 .andExpect(jsonPath("$.steps", hasSize(2)))
@@ -120,8 +122,35 @@ class BriefingApiIntegrationTest {
         verify(newsFetcher, times(1)).fetch(any(), anyInt());
 
         Briefing repeated = briefingService.generate(LocalDate.now(), false);
-        assertEquals("reports/" + DATE + ".md", repeated.filePath());
+        assertEquals("reports/" + DATE + "-zh.md", repeated.filePath());
         verify(llmClient, times(3)).chat(any(LlmChatRequest.class));
+    }
+
+    @Test
+    void generatesEnglishBriefingWhenLanguageIsEn() throws Exception {
+        mockMvc.perform(put("/api/profile")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Tester","role":"Developer","email":"tester@example.com",
+                                 "topics":["AI Agent"],"keywords":[],"excludeKeywords":[],
+                                 "sources":["test-feed"],"language":"en","maxItems":5,
+                                 "deliverTime":"08:30","pushChannel":"INBOX"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.language").value("en"));
+
+        reset(llmClient);
+        when(llmClient.isConfigured()).thenReturn(true);
+        when(llmClient.chat(any(LlmChatRequest.class))).thenReturn(
+                toolCall("call_1", "fetch_news",
+                        "{\"source_ids\":[\"test-feed\"],\"limit\":5}"),
+                toolCall("call_2", "write_file", writeEnglishArguments()),
+                finalAnswer("Generated 1 item."));
+
+        mockMvc.perform(post("/api/agent/run"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", containsString("AI Daily Briefing")))
+                .andExpect(jsonPath("$.filePath").value("reports/" + DATE + "-en.md"));
     }
 
     @Test
@@ -142,7 +171,15 @@ class BriefingApiIntegrationTest {
     private String writeArguments() throws IOException {
         String content = "# AI 每日简报 · " + DATE + "\n\n## 测试新闻\n\n- 摘要";
         return objectMapper.writeValueAsString(Map.of(
-                "path", "reports/" + DATE + ".md",
+                "path", "reports/" + DATE + "-zh.md",
+                "content", content));
+    }
+
+    private String writeEnglishArguments() throws IOException {
+        String content = "# AI Daily Briefing · " + DATE + "\n\n## Agent update\n\n"
+                + "- The model released a new agent workflow with stronger reasoning.\n";
+        return objectMapper.writeValueAsString(Map.of(
+                "path", "reports/" + DATE + "-en.md",
                 "content", content));
     }
 

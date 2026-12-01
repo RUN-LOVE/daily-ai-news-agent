@@ -68,6 +68,19 @@ class FetchNewsToolTest {
     }
 
     @Test
+    void filtersWithKeywordArrays() throws Exception {
+        ToolResult result = execute("""
+                {"source_ids":["good"],"keywords":["推理","Agent"],
+                 "exclude_keywords":["其他"],"limit":5}
+                """);
+
+        assertTrue(result.success(), result.output());
+        JsonNode output = objectMapper.readTree(result.output());
+        assertEquals(1, output.path("total").asInt());
+        assertEquals("Agent 新进展", output.path("items").get(0).path("title").asText());
+    }
+
+    @Test
     void keepsGoodSourcesWhenAnotherFails() throws Exception {
         ToolResult result = execute("{\"source_ids\":[\"bad\",\"good\"],\"limit\":5}");
 

@@ -25,3 +25,13 @@ CREATE TABLE IF NOT EXISTS briefing (
     stop_reason   TEXT NOT NULL DEFAULT 'COMPLETED',
     created_at    TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS briefing_delivery (
+    briefing_date TEXT PRIMARY KEY,
+    run_token     TEXT NOT NULL DEFAULT '',
+    language      TEXT NOT NULL DEFAULT 'zh',
+    status        TEXT NOT NULL DEFAULT 'NONE',
+    error         TEXT NOT NULL DEFAULT '',
+    attempted_at  TEXT,
+    sent_at       TEXT
+);

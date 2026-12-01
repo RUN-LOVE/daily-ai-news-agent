@@ -37,6 +37,12 @@ public class ApiExceptionHandler {
         return Map.of("error", exception.getMessage());
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public Map<String, String> handleIllegalState(IllegalStateException exception) {
+        return Map.of("error", exception.getMessage());
+    }
+
     @ExceptionHandler({AgentException.class, LlmException.class})
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     public Map<String, String> handleAgentFailure(RuntimeException exception) {

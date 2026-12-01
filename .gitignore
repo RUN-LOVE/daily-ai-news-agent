@@ -22,6 +22,10 @@ workspace/reports/*
 docs/开发方案.md
 workspace/_pdf_text.txt
 
+# Local assistant data and private temp files (not for the public repo)
+.workbuddy/
+_tmp_resume/
+
 # IDE / OS
 .idea/
 *.iml

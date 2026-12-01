@@ -6,8 +6,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import com.newsagent.profile.Profile;
+import com.newsagent.profile.ProfileService;
 
 import java.time.LocalDate;
+import java.util.Map;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 
@@ -15,14 +18,30 @@ import java.util.List;
 public class BriefingController {
 
     private final BriefingService briefingService;
+    private final ProfileService profileService;
+    private final BriefingDeliveryService deliveryService;
 
-    public BriefingController(BriefingService briefingService) {
+    public BriefingController(BriefingService briefingService,
+                              ProfileService profileService,
+                              BriefingDeliveryService deliveryService) {
         this.briefingService = briefingService;
+        this.profileService = profileService;
+        this.deliveryService = deliveryService;
     }
 
     @PostMapping("/api/agent/run")
     public Briefing runNow() {
         return briefingService.generateToday(true);
+    }
+
+    @PostMapping("/api/email/test")
+    public Map<String, String> sendTestEmail() {
+        Profile profile = profileService.get();
+        if (profile.email() == null || profile.email().isBlank()) {
+            throw new IllegalArgumentException("偏好中未填写邮箱");
+        }
+        deliveryService.sendTest(profile.email(), profile.displayName());
+        return Map.of("message", "测试邮件已发送");
     }
 
     @GetMapping("/api/briefings")

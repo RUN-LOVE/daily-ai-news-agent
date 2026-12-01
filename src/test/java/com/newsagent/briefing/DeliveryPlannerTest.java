@@ -16,6 +16,13 @@ class DeliveryPlannerTest {
     }
 
     @Test
+    void handlesTimeCrossingMidnight() {
+        assertTrue(DeliveryPlanner.isDue("23:55", LocalTime.of(0, 1)));
+        assertTrue(DeliveryPlanner.isDue("23:59", LocalTime.of(0, 5)));
+        assertFalse(DeliveryPlanner.isDue("23:55", LocalTime.of(0, 6)));
+    }
+
+    @Test
     void skipsOutsideWindow() {
         assertFalse(DeliveryPlanner.isDue("08:30", LocalTime.of(8, 29)));
         assertFalse(DeliveryPlanner.isDue("08:30", LocalTime.of(8, 40)));

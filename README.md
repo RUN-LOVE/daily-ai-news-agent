@@ -49,11 +49,12 @@ mvn test -Dllm.smoke=true
 - 新闻源来自可编辑的 `workspace/sources/feeds.json`，支持 RSS 2.0 与 Atom
 - Agent 核心：OpenAI 兼容的 LLM 客户端、手写 ReAct 循环、执行轨迹记录
 - 六个工具：`list_dir`、`read_file`、`search_content`、`write_file`、`bash`、`fetch_news`
-- 生成结果同时写入 `workspace/reports/YYYY-MM-DD.md` 和 SQLite 的 `briefing` 表
+- 生成结果按语言写入 `workspace/reports/YYYY-MM-DD-zh.md` 或 `YYYY-MM-DD-en.md`，并保存到 SQLite 的 `briefing` 表
+- 摘要语言按偏好生效：zh/en 使用不同的系统提示与输出契约，语言不符时自动纠偏重试一次
 - 页面展示今日简报、模型自选的工具执行轨迹、历史简报
 - 按用户设置的 `deliverTime` 每日自动生成；应用需保持运行
 - 同一天重复运行会覆盖当天结果；定时任务发现当天已有简报则跳过
-- 站内历史已实现；邮件推送留作后续扩展
+- 推送方式为 `EMAIL` 时，简报落库后通过 SMTP 发送；投递状态记录在 `briefing_delivery` 表，重复运行不会重复发送
 
 ## API
 
@@ -63,6 +64,7 @@ mvn test -Dllm.smoke=true
 | `PUT` | `/api/profile` | 保存用户偏好 |
 | `GET` | `/api/sources` | 获取可选的新闻源列表 |
 | `POST` | `/api/agent/run` | 立即运行一次 Agent，生成或覆盖今日简报 |
+| `POST` | `/api/email/test` | 向偏好中的邮箱发送一封测试邮件 |
 | `GET` | `/api/briefings` | 最近 30 天的简报摘要 |
 | `GET` | `/api/briefings/{date}` | 某天的完整简报和 Agent 执行轨迹 |
 
@@ -141,6 +143,12 @@ curl -X PUT http://127.0.0.1:8080/api/profile \
 | `LLM_MODEL` | 空 | 模型名称 |
 | `LLM_TIMEOUT_SECONDS` | `180` | 单次模型请求超时 |
 | `LLM_MAX_STEPS` | `12` | ReAct 最大轮数，上限 30 |
+| `PUSH_EMAIL_ENABLED` | `false` | 是否启用邮件推送；为 false 时只记录跳过状态 |
+| `MAIL_HOST` | `smtp.qq.com` | SMTP 服务器地址 |
+| `MAIL_PORT` | `465` | SMTP 端口，QQ 邮箱使用 SSL 465 |
+| `MAIL_USERNAME` | 空 | SMTP 账号 |
+| `MAIL_PASSWORD` | 空 | SMTP 授权码（QQ 邮箱不是登录密码） |
+| `MAIL_FROM` | 空 | 发件地址，留空则使用 `MAIL_USERNAME` |
 
 新闻源配置位于 `workspace/sources/feeds.json`，可以按相同结构增删 RSS/Atom 源。
 
@@ -165,7 +173,7 @@ workspace/reports/             Agent 生成的 Markdown 简报
 data/                          运行时数据库（Git 忽略）
 ```
 
-数据库表 `profile` 使用单行设计（`id = 1`），JSON 字段保存话题、关键词和新闻源列表。`briefing` 表按日期唯一保存简报正文、文件路径、模型轮数、停止原因和完整工具调用轨迹。完整建表语句见 `src/main/resources/schema.sql`。
+数据库表 `profile` 使用单行设计（`id = 1`），JSON 字段保存话题、关键词和新闻源列表。`briefing` 表按日期唯一保存简报正文、文件路径、模型轮数、停止原因和完整工具调用轨迹；`briefing_delivery` 表记录每次简报的邮件投递状态（SENT / FAILED / SKIPPED / DISABLED）。完整建表语句见 `src/main/resources/schema.sql`。
 
 ## 测试
 
@@ -174,7 +182,8 @@ data/                          运行时数据库（Git 忽略）
 - `RssParserTest` / `UrlGuardTest`：RSS/Atom 解析、XXE 拦截、SSRF 地址拦截
 - `FetchNewsToolTest`：新闻源选择、关键词过滤、部分源失败时的降级
 - `ToolRegistryTest` / `PathGuardTest` / `CommandGuardTest`：五个必备工具、路径沙箱、命令白名单
-- `DeliveryPlannerTest` / `BriefingSchedulerTest`：定时窗口和当天去重
+- `DeliveryPlannerTest` / `BriefingSchedulerTest`：定时窗口（含跨零点）和当天去重
+- `BriefingLanguageValidatorTest` / `BriefingDeliveryServiceTest`：语言校验与邮件投递状态
 
 ## 技术栈
 
@@ -186,7 +195,6 @@ data/                          运行时数据库（Git 忽略）
 
 ## 后续可扩展
 
-- 邮件推送（目前仅站内历史）
 - 更精细的新闻去重与相关性排序
 - 接入更多新闻源或搜索 API
 - 多用户、登录与权限

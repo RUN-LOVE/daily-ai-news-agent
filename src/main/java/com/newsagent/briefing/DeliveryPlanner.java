@@ -17,8 +17,12 @@ public final class DeliveryPlanner {
         }
         try {
             LocalTime scheduled = LocalTime.parse(deliverTime);
-            long minutes = Duration.between(scheduled, now).toMinutes();
-            return minutes >= 0 && minutes < CATCH_UP_WINDOW.toMinutes();
+            long elapsedSeconds = now.toSecondOfDay() - scheduled.toSecondOfDay();
+            if (elapsedSeconds < 0) {
+                // 跨零点：例如 23:55 的推送时间，在次日 00:01 仍应命中补发窗口。
+                elapsedSeconds += 24 * 60 * 60;
+            }
+            return elapsedSeconds >= 0 && elapsedSeconds < CATCH_UP_WINDOW.getSeconds();
         } catch (DateTimeParseException exception) {
             return false;
         }
