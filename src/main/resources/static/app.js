@@ -12,7 +12,8 @@ const TOPICS = [
 const state = {
     sources: [],
     currentDate: null,
-    running: false
+    running: false,
+    savedEmail: ""
 };
 
 const $ = (id) => document.getElementById(id);
@@ -149,6 +150,7 @@ function updateEmailHint() {
 }
 
 function fillForm(profile) {
+    state.savedEmail = profile.email || "";
     $("displayName").value = profile.displayName || "";
     $("role").value = profile.role || "";
     $("email").value = profile.email || "";
@@ -443,6 +445,7 @@ function renderEmptyBriefing() {
     $("briefing-eyebrow").textContent = "TODAY";
     $("briefing-heading").textContent = "今日简报";
     $("run-button").textContent = "生成今日简报";
+    $("email-button").textContent = "生成并发送到邮箱";
     $("back-button").classList.add("hidden");
     highlightHistory(null);
 }
@@ -456,6 +459,7 @@ function renderBriefing(briefing) {
     $("briefing-eyebrow").textContent = isToday ? "TODAY" : "ARCHIVE";
     $("briefing-heading").textContent = isToday ? "今日简报" : "历史简报";
     $("run-button").textContent = isToday ? "重新生成今日简报" : "生成今日简报";
+    $("email-button").textContent = "发送当前简报到邮箱";
     $("back-button").classList.toggle("hidden", isToday);
 
     renderMeta(briefing);
@@ -543,12 +547,54 @@ async function openLatest() {
     await loadBriefings();
 }
 
-function setRunning(running) {
+function setRunning(running, message = "Agent 正在抓取新闻、筛选内容并生成简报，请稍候…") {
     state.running = running;
     $("run-button").disabled = running;
+    $("email-button").disabled = running;
     $("run-status").classList.toggle("hidden", !running);
     if (running) {
-        $("run-status").textContent = "Agent 正在抓取新闻、筛选内容并生成简报，请稍候…";
+        $("run-status").textContent = message;
+    }
+}
+
+function setEmailStatus(message, error = false) {
+    const element = $("email-status");
+    element.textContent = message;
+    element.classList.toggle("hidden", !message);
+    element.classList.toggle("error", error);
+}
+
+async function sendBriefingEmail() {
+    if (state.running) {
+        return;
+    }
+    const email = $("email").value.trim();
+    if (!email || email !== state.savedEmail) {
+        setEmailStatus("请先填写邮箱并保存偏好，再发送简报。", true);
+        return;
+    }
+
+    hideGlobalError();
+    setEmailStatus("");
+    setRunning(true, state.currentDate
+        ? "正在发送当前简报，请稍候…"
+        : "正在生成今日简报并发送邮件，请稍候…");
+    try {
+        const path = state.currentDate
+            ? `/api/briefings/email?date=${encodeURIComponent(state.currentDate)}`
+            : "/api/briefings/email";
+        const result = await api(path, { method: "POST" });
+        renderBriefing(result.briefing);
+        setEmailStatus(result.message);
+        try {
+            await refreshHistory();
+        } catch (error) {
+            showGlobalError(`简报已发送，但历史列表刷新失败：${error.message}`);
+        }
+    } catch (error) {
+        setEmailStatus(`邮件发送失败：${error.message}`, true);
+    } finally {
+        setRunning(false);
     }
 }
 
@@ -580,6 +626,7 @@ function init() {
     $("profile-form").addEventListener("submit", saveProfile);
     $("pushChannel").addEventListener("change", updateEmailHint);
     $("run-button").addEventListener("click", runBriefing);
+    $("email-button").addEventListener("click", sendBriefingEmail);
     $("back-button").addEventListener("click", openLatest);
     bootstrap();
 }

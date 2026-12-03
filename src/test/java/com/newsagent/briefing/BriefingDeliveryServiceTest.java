@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -22,6 +23,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.mockito.ArgumentCaptor;
 
 class BriefingDeliveryServiceTest {
 
@@ -52,10 +54,13 @@ class BriefingDeliveryServiceTest {
     }
 
     @Test
-    void sendsEmailWhenConfigured() {
+    void sendsEmailWhenConfigured() throws Exception {
         service.deliver(briefing(), profile("EMAIL"), false);
 
-        verify(mailSender).send(any(MimeMessage.class));
+        ArgumentCaptor<MimeMessage> message = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailSender).send(message.capture());
+        assertEquals("AI Daily Briefing\n\nSample content.",
+                message.getValue().getContent().toString().replace("\r\n", "\n"));
         verify(repository).save("2026-11-30", "token-1", "en", "SENT", "");
     }
 
@@ -66,6 +71,37 @@ class BriefingDeliveryServiceTest {
 
         service.deliver(briefing(), profile("EMAIL"), false);
 
+        verify(mailSender, never()).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void resendBypassesDedupAndSendsAgain() {
+        when(repository.findByDate("2026-11-30"))
+                .thenReturn(Optional.of(new DeliveryRepository.DeliveryState("token-1", "SENT")));
+
+        String status = service.resend(briefing(), profile("EMAIL"));
+
+        assertEquals("SENT", status);
+        verify(mailSender).send(any(MimeMessage.class));
+        verify(repository).save("2026-11-30", "token-1", "en", "SENT", "");
+    }
+
+    @Test
+    void manualEmailSendsEvenWhenAutomaticChannelIsInbox() {
+        String status = service.sendManually(briefing(), profile("INBOX"), true);
+
+        assertEquals("SENT", status);
+        verify(mailSender).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void manualEmailSkipsSecondSendAfterAutomaticDelivery() {
+        when(repository.findByDate("2026-11-30"))
+                .thenReturn(Optional.of(new DeliveryRepository.DeliveryState("token-1", "SENT")));
+
+        String status = service.sendManually(briefing(), profile("EMAIL"), false);
+
+        assertEquals("SKIPPED", status);
         verify(mailSender, never()).send(any(MimeMessage.class));
     }
 

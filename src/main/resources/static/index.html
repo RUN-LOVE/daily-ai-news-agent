@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI 每日简报</title>
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/styles.css?v=20261203-email-action">
 </head>
 <body>
 <header class="hero">
@@ -79,8 +79,8 @@
                     <legend>从哪里读</legend>
                     <div class="field">
                         <span class="field-label">新闻源</span>
-                        <p class="hint">Agent 会优先从你选择的来源中筛选，可多选。</p>
                         <div id="sources" class="source-grid"></div>
+                        <p class="hint">Agent 会优先从你选择的来源中筛选，可多选。</p>
                     </div>
                 </fieldset>
 
@@ -131,10 +131,12 @@
                     </div>
                     <div class="briefing-actions">
                         <button id="back-button" class="text-button hidden" type="button">查看最新</button>
+                        <button id="email-button" class="secondary compact" type="button">生成并发送到邮箱</button>
                         <button id="run-button" class="primary compact" type="button">生成今日简报</button>
                     </div>
                 </div>
 
+                <p id="email-status" class="email-status hidden" role="status"></p>
                 <div id="run-status" class="run-status hidden" role="status"></div>
 
                 <div id="briefing-view" class="briefing-view hidden">
@@ -171,6 +173,6 @@
     </div>
 </main>
 
-<script src="/app.js"></script>
+<script src="/app.js?v=20261203-email-action"></script>
 </body>
 </html>

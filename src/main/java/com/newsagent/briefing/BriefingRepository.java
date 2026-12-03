@@ -80,6 +80,10 @@ public class BriefingRepository {
         return count != null && count > 0;
     }
 
+    public boolean deleteByDate(String date) {
+        return jdbcTemplate.update("DELETE FROM briefing WHERE briefing_date = ?", date) > 0;
+    }
+
     public Briefing save(Briefing briefing) {
         jdbcTemplate.update(UPSERT,
                 briefing.date(),

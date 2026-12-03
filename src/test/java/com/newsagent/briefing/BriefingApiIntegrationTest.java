@@ -7,6 +7,8 @@ import com.newsagent.agent.llm.LlmClient;
 import com.newsagent.agent.llm.LlmToolCall;
 import com.newsagent.news.NewsFetcher;
 import com.newsagent.news.NewsItem;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -14,15 +16,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
@@ -42,7 +48,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "app.db-path=target/test-data/briefing-api.db",
         "app.workspace=target/test-workspace",
-        "app.scheduler-enabled=false"
+        "app.scheduler-enabled=false",
+        "app.mail.enabled=true",
+        "app.mail.from=sender@example.com",
+        "spring.mail.username=sender@example.com",
+        "spring.mail.password=test-password"
 })
 @AutoConfigureMockMvc
 class BriefingApiIntegrationTest {
@@ -65,11 +75,16 @@ class BriefingApiIntegrationTest {
     @MockitoBean
     private NewsFetcher newsFetcher;
 
+    @MockitoBean
+    private JavaMailSender mailSender;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() throws Exception {
-        reset(llmClient, newsFetcher);
+        reset(llmClient, newsFetcher, mailSender);
+        when(mailSender.createMimeMessage())
+                .thenAnswer(invocation -> new MimeMessage(Session.getInstance(new Properties())));
         jdbcTemplate.update("DELETE FROM briefing");
         jdbcTemplate.update("DELETE FROM profile");
 
@@ -124,6 +139,64 @@ class BriefingApiIntegrationTest {
         Briefing repeated = briefingService.generate(LocalDate.now(), false);
         assertEquals("reports/" + DATE + "-zh.md", repeated.filePath());
         verify(llmClient, times(3)).chat(any(LlmChatRequest.class));
+    }
+
+    @Test
+    void generatesAndEmailsTodayWhenNoBriefingExists() throws Exception {
+        mockMvc.perform(put("/api/profile")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Tester","role":"Developer","email":"tester@example.com",
+                                 "topics":["AI Agent"],"keywords":[],"excludeKeywords":[],
+                                 "sources":["test-feed"],"language":"zh","maxItems":5,
+                                 "deliverTime":"08:30","pushChannel":"INBOX"}
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/briefings/email"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SENT"))
+                .andExpect(jsonPath("$.briefing.date").value(DATE));
+
+        mockMvc.perform(post("/api/briefings/email").param("date", DATE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SENT"));
+
+        verify(mailSender, times(2)).send(any(MimeMessage.class));
+        verify(llmClient, times(3)).chat(any(LlmChatRequest.class));
+    }
+
+    @Test
+    void failedRegenerationDoesNotReplaceExistingBriefing() throws Exception {
+        mockMvc.perform(post("/api/agent/run")).andExpect(status().isOk());
+        String original = jdbcTemplate.queryForObject(
+                "SELECT content FROM briefing WHERE briefing_date = ?", String.class, DATE);
+        Files.setLastModifiedTime(WORKSPACE.resolve("reports/" + DATE + "-zh.md"),
+                FileTime.from(Instant.now().minusSeconds(10)));
+
+        reset(llmClient);
+        when(llmClient.isConfigured()).thenReturn(true);
+        when(llmClient.chat(any(LlmChatRequest.class)))
+                .thenReturn(finalAnswer("本次未能生成新的简报：所有新闻源抓取失败"));
+
+        mockMvc.perform(post("/api/agent/run"))
+                .andExpect(status().isServiceUnavailable());
+        assertEquals(original, jdbcTemplate.queryForObject(
+                "SELECT content FROM briefing WHERE briefing_date = ?", String.class, DATE));
+    }
+
+    @Test
+    void restoresBriefingFromReportWhenFailureTextWasPreviouslySaved() throws Exception {
+        mockMvc.perform(post("/api/agent/run")).andExpect(status().isOk());
+        String original = Files.readString(WORKSPACE.resolve("reports/" + DATE + "-zh.md"));
+        jdbcTemplate.update("UPDATE briefing SET content = ?, file_path = '' WHERE briefing_date = ?",
+                "本次未能生成新的简报：所有新闻源抓取失败", DATE);
+
+        mockMvc.perform(get("/api/briefings/" + DATE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value(original));
+        assertEquals(original, jdbcTemplate.queryForObject(
+                "SELECT content FROM briefing WHERE briefing_date = ?", String.class, DATE));
     }
 
     @Test

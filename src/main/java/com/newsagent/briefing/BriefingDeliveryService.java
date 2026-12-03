@@ -33,29 +33,67 @@ public class BriefingDeliveryService {
         this.repository = repository;
     }
 
-    public void deliver(Briefing briefing, Profile profile, boolean force) {
+    public void markDeleted(String date, String language) {
+        repository.save(date, "", language, "DELETED", "");
+    }
+
+    public boolean isDeleted(String date) {
+        return repository.isDeleted(date);
+    }
+
+    /**
+     * 手动重发已有简报到当前偏好中的邮箱，不重新生成内容、不调用 LLM。
+     * force=true 会绕过「同一次生成已发过」的去重，适用于用户更换收件邮箱后再收一次。
+     *
+     * @return 投递状态：SENT / FAILED / DISABLED / SKIPPED
+     */
+    public String resend(Briefing briefing, Profile profile) {
+        log.info("手动重发简报: date={}, to={}", briefing.date(), profile.email());
+        return deliver(briefing, profile, true);
+    }
+
+    public void validateManualEmail(Profile profile) {
+        if (isBlank(profile.email())) {
+            throw new IllegalArgumentException("请先在偏好中填写并保存邮箱");
+        }
+        requireSmtpConfig();
+    }
+
+    public String sendManually(Briefing briefing, Profile profile, boolean force) {
+        validateManualEmail(profile);
+        return deliver(briefing, profile, force, false);
+    }
+
+    /**
+     * @return 本次投递的最终状态，便于调用方（如重发接口）如实反馈结果
+     */
+    public String deliver(Briefing briefing, Profile profile, boolean force) {
+        return deliver(briefing, profile, force, true);
+    }
+
+    private String deliver(Briefing briefing, Profile profile, boolean force, boolean respectPushChannel) {
         String date = briefing.date();
         String token = briefing.createdAt();
         String language = "en".equalsIgnoreCase(profile.language()) ? "en" : "zh";
 
-        if (!"EMAIL".equalsIgnoreCase(profile.pushChannel())) {
+        if (respectPushChannel && !"EMAIL".equalsIgnoreCase(profile.pushChannel())) {
             repository.save(date, token, language, "SKIPPED", "");
-            return;
+            return "SKIPPED";
         }
         if (!properties.enabled()) {
             repository.save(date, token, language, "DISABLED", "PUSH_EMAIL_ENABLED=false");
-            return;
+            return "DISABLED";
         }
         if (isBlank(profile.email())) {
             repository.save(date, token, language, "FAILED", "用户邮箱为空");
-            return;
+            return "FAILED";
         }
         try {
             requireSmtpConfig();
         } catch (IllegalStateException exception) {
             repository.save(date, token, language, "FAILED", exception.getMessage());
             log.warn("邮件推送配置不完整: {}", exception.getMessage());
-            return;
+            return "FAILED";
         }
 
         Optional<DeliveryRepository.DeliveryState> existing = repository.findByDate(date);
@@ -63,20 +101,22 @@ public class BriefingDeliveryService {
                 && token.equals(existing.get().runToken())
                 && "SENT".equals(existing.get().status())) {
             log.info("当天简报已发送过，跳过重复投递: date={}", date);
-            return;
+            return "SKIPPED";
         }
 
         String from = senderAddress();
         String subject = "AI 每日简报 · " + date + " · " + profile.displayName();
         try {
-            send(from, profile.email(), subject, briefing.content());
+            send(from, profile.email(), subject, BriefingEmailFormatter.toPlainText(briefing.content()));
             repository.save(date, token, language, "SENT", "");
             log.info("简报邮件已发送: date={}, to={}", date, profile.email());
+            return "SENT";
         } catch (Exception exception) {
             String error = String.valueOf(exception.getMessage());
             repository.save(date, token, language, "FAILED",
                     error.length() > 500 ? error.substring(0, 500) : error);
             log.warn("简报邮件发送失败: date={}, error={}", date, error);
+            return "FAILED";
         }
     }
 

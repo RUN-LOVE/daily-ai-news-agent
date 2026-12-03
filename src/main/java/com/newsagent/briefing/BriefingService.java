@@ -62,7 +62,7 @@ public class BriefingService {
     public Briefing generate(LocalDate date, boolean force) {
         String dateValue = date.toString();
         if (!force) {
-            Optional<Briefing> existing = briefingRepository.findByDate(dateValue);
+            Optional<Briefing> existing = findByDate(dateValue);
             if (existing.isPresent()) {
                 return existing.get();
             }
@@ -73,7 +73,7 @@ public class BriefingService {
         }
         try {
             if (!force) {
-                Optional<Briefing> existing = briefingRepository.findByDate(dateValue);
+                Optional<Briefing> existing = findByDate(dateValue);
                 if (existing.isPresent()) {
                     return existing.get();
                 }
@@ -88,8 +88,11 @@ public class BriefingService {
 
             Path path = reportPath(date, language);
             Optional<String> report = readReport(path, startedAt);
-            String content = report.orElse(result.finalAnswer());
-            String filePath = report.isPresent() ? reportRelativePath(date, language) : "";
+            if (report.isEmpty() || !looksLikeBriefing(report.get())) {
+                throw new AgentException("本次未生成有效简报，已有摘要保持不变；请检查新闻源后重试");
+            }
+            String content = report.get();
+            String filePath = reportRelativePath(date, language);
 
             List<AgentStep> steps = new ArrayList<>(result.steps());
             int llmCalls = result.llmCalls();
@@ -102,6 +105,7 @@ public class BriefingService {
                 steps.addAll(corrected.steps());
                 llmCalls += corrected.llmCalls();
                 if (correctedContent != null && !correctedContent.isBlank()
+                        && looksLikeBriefing(correctedContent)
                         && BriefingLanguageValidator.matches(correctedContent, language)) {
                     writeReport(path, correctedContent);
                     content = correctedContent;
@@ -136,11 +140,86 @@ public class BriefingService {
     }
 
     public Optional<Briefing> findByDate(String date) {
-        return briefingRepository.findByDate(date);
+        return briefingRepository.findByDate(date).map(this::recoverFromReport);
     }
 
+    private Briefing recoverFromReport(Briefing saved) {
+        if ((saved.filePath() != null && !saved.filePath().isBlank())
+                || looksLikeBriefing(saved.content())) {
+            return saved;
+        }
+        LocalDate date = LocalDate.parse(saved.date());
+        for (String language : List.of("zh", "en")) {
+            Path path = reportPath(date, language);
+            try {
+                if (!Files.isRegularFile(path)) {
+                    continue;
+                }
+                String content = Files.readString(path, StandardCharsets.UTF_8);
+                if (!looksLikeBriefing(content) || !content.contains(saved.date())) {
+                    continue;
+                }
+                Briefing recovered = new Briefing(saved.date(), saved.title(), content,
+                        reportRelativePath(date, language), saved.steps(), saved.llmCalls(),
+                        saved.stopReason(), saved.createdAt());
+                briefingRepository.save(recovered);
+                log.warn("从报告文件恢复被覆盖的简报: date={}, path={}", saved.date(), path);
+                return recovered;
+            } catch (IOException exception) {
+                log.warn("读取备份简报失败: {}", path, exception);
+            }
+        }
+        return saved;
+    }
+
+    private static boolean looksLikeBriefing(String content) {
+        return content != null && content.stripLeading().startsWith("# ")
+                && content.lines().anyMatch(line -> line.matches("^#{2,6}\\s+.+"));
+    }
+
+    /**
+     * 当天是否已有简报，或用户已主动删除过当天简报。
+     * 删除留下的 DELETED 墓碑同样返回 true，避免定时器在推送窗口内
+     * 立刻重新生成并再次发送邮件；明天的日期不受影响。
+     */
     public boolean existsToday() {
-        return briefingRepository.existsByDate(LocalDate.now().toString());
+        String today = LocalDate.now().toString();
+        return briefingRepository.existsByDate(today) || deliveryService.isDeleted(today);
+    }
+
+    public boolean delete(String date) {
+        Optional<Briefing> existing = briefingRepository.findByDate(date);
+        if (existing.isEmpty()) {
+            return false;
+        }
+        String language = languageFromPath(existing.get().filePath());
+        deliveryService.markDeleted(date, language);
+        briefingRepository.deleteByDate(date);
+        deleteReportFiles(date);
+        log.info("简报已删除: date={}, language={}", date, language);
+        return true;
+    }
+
+    private static String languageFromPath(String filePath) {
+        return filePath != null && filePath.endsWith("-en.md") ? "en" : "zh";
+    }
+
+    private void deleteReportFiles(String date) {
+        Path reportsDir = Path.of(properties.workspace())
+                .resolve("reports")
+                .toAbsolutePath()
+                .normalize();
+        for (String name : List.of(date + "-zh.md", date + "-en.md", date + ".md")) {
+            Path target = reportsDir.resolve(name).normalize();
+            if (!target.startsWith(reportsDir)) {
+                continue;
+            }
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException exception) {
+                log.warn("删除简报文件失败: {}", target, exception);
+            }
+        }
     }
 
     private String buildTask(Profile profile, LocalDate date, String language) {

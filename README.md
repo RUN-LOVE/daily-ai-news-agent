@@ -52,8 +52,11 @@ mvn test -Dllm.smoke=true
 - 生成结果按语言写入 `workspace/reports/YYYY-MM-DD-zh.md` 或 `YYYY-MM-DD-en.md`，并保存到 SQLite 的 `briefing` 表
 - 摘要语言按偏好生效：zh/en 使用不同的系统提示与输出契约，语言不符时自动纠偏重试一次
 - 页面展示今日简报、模型自选的工具执行轨迹、历史简报
+- 页面可将当前简报手动发送到偏好中的邮箱；今天没有简报时可先生成再发送，手动发送不受自动推送渠道限制
+- 手动发送可重复点击，每次发送已保存的简报，不重新抓取新闻；邮件正文转成纯文本并保留原文网址
 - 按用户设置的 `deliverTime` 每日自动生成；应用需保持运行
 - 同一天重复运行会覆盖当天结果；定时任务发现当天已有简报则跳过
+- 重新生成未写出有效报告时保留已有简报；旧记录若被失败说明覆盖且报告文件仍在，会自动从文件恢复
 - 推送方式为 `EMAIL` 时，简报落库后通过 SMTP 发送；投递状态记录在 `briefing_delivery` 表，重复运行不会重复发送
 
 ## API
@@ -67,6 +70,9 @@ mvn test -Dllm.smoke=true
 | `POST` | `/api/email/test` | 向偏好中的邮箱发送一封测试邮件 |
 | `GET` | `/api/briefings` | 最近 30 天的简报摘要 |
 | `GET` | `/api/briefings/{date}` | 某天的完整简报和 Agent 执行轨迹 |
+| `POST` | `/api/briefings/email?date=YYYY-MM-DD` | 手动发送指定简报；不传日期时发送今天的简报，今天尚未生成则先生成；需先保存邮箱并配置 SMTP |
+| `POST` | `/api/briefings/{date}/resend` | 把已生成简报的纯文本邮件重新发送到当前偏好中的邮箱；不重新生成内容、不消耗模型额度 |
+| `DELETE` | `/api/briefings/{date}` | 删除某天简报，同时清理报告文件与投递记录；当天不再自动生成 |
 
 手动运行：
 

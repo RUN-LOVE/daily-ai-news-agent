@@ -43,6 +43,12 @@ public class DeliveryRepository {
         return states.stream().findFirst();
     }
 
+    public boolean isDeleted(String date) {
+        return findByDate(date)
+                .map(state -> "DELETED".equals(state.status()))
+                .orElse(false);
+    }
+
     public void save(String date, String runToken, String language, String status, String error) {
         jdbcTemplate.update(UPSERT, date, runToken, language, status, error, Instant.now().toString());
     }
